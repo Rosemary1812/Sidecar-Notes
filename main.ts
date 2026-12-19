@@ -8,6 +8,9 @@ import type { SidecarPluginData } from "./settings";
 export default class DualLinkPlugin extends Plugin {
   manager: DualLinkManager | null = null;
   private data: SidecarPluginData | null = null;
+  private layoutReady = false;
+  private restoredFilePath: string | null = null;
+  private suppressRestoreUntil = 0;
 
   async onload(): Promise<void> {
     this.data = normalizePluginData(await this.loadData());
@@ -25,19 +28,16 @@ export default class DualLinkPlugin extends Plugin {
 
     this.addSettingTab(new SidecarSettingTab(this.app, this));
 
-    this.registerEvent(
-      this.app.workspace.on("file-open", (openedFile: TFile | null) => {
-        void this.handleFileOpen(openedFile);
-      })
-    );
-
-    this.registerEvent(
-      this.app.vault.on("modify", (file) => {
-        if (file instanceof TFile) {
-          this.manager?.handleSourceFileModified(file);
-        }
-      })
-    );
+    this.app.workspace.onLayoutReady(() => {
+      this.layoutReady = true;
+      this.restoredFilePath = this.app.workspace.getActiveFile()?.path ?? null;
+      this.suppressRestoreUntil = Date.now() + 1500;
+      this.registerEvent(
+        this.app.workspace.on("file-open", (openedFile: TFile | null) => {
+          void this.handleFileOpen(openedFile);
+        })
+      );
+    });
   }
 
   onunload(): void {
@@ -46,8 +46,20 @@ export default class DualLinkPlugin extends Plugin {
     this.data = null;
   }
 
+  private consumeVaultRestoreOpen(openedFile: TFile): boolean {
+    if (Date.now() > this.suppressRestoreUntil) {
+      this.restoredFilePath = null;
+      return false;
+    }
+
+    if (this.restoredFilePath === null) return true;
+    return openedFile.path === this.restoredFilePath;
+  }
+
   private async handleFileOpen(openedFile: TFile | null): Promise<void> {
     if (!this.manager || !openedFile) return;
+    if (!this.layoutReady) return;
+    if (this.consumeVaultRestoreOpen(openedFile)) return;
     if (openedFile.extension !== "md") return;
     if (!this.manager.getSettings().autoOpenSidecar) return;
     if (this.manager.isAutoOpenSuspended()) return;

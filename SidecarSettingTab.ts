@@ -39,7 +39,7 @@ export class SidecarSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Auto-open sidecar")
-      .setDesc("Open the excerpt workbench automatically when a Markdown note is opened.")
+      .setDesc("Off by default. When enabled, open the workbench after you later open a Markdown note. Opening or restoring a vault does not trigger this.")
       .addToggle((toggle) => {
         toggle.setValue(settings.autoOpenSidecar).onChange(async (value) => {
           await this.plugin.manager?.updateSettings({ autoOpenSidecar: value });

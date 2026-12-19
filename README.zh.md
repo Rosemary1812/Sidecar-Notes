@@ -55,7 +55,7 @@ Sidecar Notes 的核心流程很简单：
 - `Summary font size`
   调整右侧工作台正文预览的字号。
 - `Auto-open sidecar`
-  打开 Markdown 笔记时是否自动打开工作台。
+  默认关闭。打开后，会在你之后主动打开 Markdown 笔记时自动打开工作台；打开或恢复仓库时不会触发。
 - `Auto-save summary file`
   编辑摘录和笔记时，是否持续更新导出的 Markdown 笔记。
 - `Add bidirectional links`
@@ -115,6 +115,10 @@ Sidecar Notes 更适合这些场景：
 npm install
 npm run build
 ```
+
+运行 `npm test` 执行回归测试。安装到本机时，将 `SIDECAR_OBSIDIAN_VAULTS` 设为已有仓库的根目录，再运行 `npm run build:install`。多个目录用系统路径分隔符分开。
+
+修改原文后，工作台保留原摘录和批注。同名文件已存在、旧版多篇笔记共用导出文件或导出后手动修改过文件时，插件会保留原文件，另存带编号的副本，后续同步更新副本。
 
 开发监听模式：
 

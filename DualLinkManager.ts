@@ -36,12 +36,12 @@ export class DualLinkManager implements SidecarViewController {
   private rightScrollEl: HTMLElement | null = null;
   private saveTimer: number | null = null;
   private syncTimer: number | null = null;
-  private reconcileTimer: number | null = null;
   private excerptMode = true;
   private isClosingLeaf = false;
   private autoOpenSuspended = false;
   private lastCaptureKey: string | null = null;
   private lastCaptureAt = 0;
+  private summaryQueue: Promise<void> = Promise.resolve();
   private sourceMutationQueue: Promise<void> = Promise.resolve();
   private ignoreLeftScrollUntil = 0;
   private activeScrollSyncEntryId: string | null = null;
@@ -54,6 +54,23 @@ export class DualLinkManager implements SidecarViewController {
     this.app = app;
     this.data = data;
     this.writeData = writeData;
+
+    // Earlier versions could assign the same output to several sources.
+    // Release every ambiguous claim before any one of them can sync.
+    const claimed = new Map<string, WorkbenchData>();
+    for (const workbench of Object.values(data.workbenches)) {
+      if (!workbench.summaryPath) continue;
+      const key = workbench.summaryPath.normalize().toLowerCase();
+      const previous = claimed.get(key);
+      if (previous) {
+        delete previous.summaryPath;
+        delete previous.summaryHash;
+        delete workbench.summaryPath;
+        delete workbench.summaryHash;
+      } else {
+        claimed.set(key, workbench);
+      }
+    }
   }
 
   isActive(): boolean {
@@ -214,19 +231,6 @@ export class DualLinkManager implements SidecarViewController {
     this.queueSave();
   }
 
-  handleSourceFileModified(file: TFile): void {
-    if (!this.sourceFile || file.path !== this.sourceFile.path) return;
-
-    if (this.reconcileTimer !== null) {
-      this.getTimerWindow().clearTimeout(this.reconcileTimer);
-    }
-
-    this.reconcileTimer = this.getTimerWindow().setTimeout(() => {
-      this.reconcileTimer = null;
-      void this.reconcileWorkbenchWithSource();
-    }, 250);
-  }
-
   async exportMarkdown(): Promise<void> {
     if (!this.sourceFile) {
       new Notice("Open a source note before exporting.");
@@ -248,7 +252,6 @@ export class DualLinkManager implements SidecarViewController {
     this.unregisterListeners();
     this.flushQueuedSave();
     this.flushQueuedSync();
-    this.flushQueuedReconcile();
     this.isActiveFlag = false;
     this.sourceFile = null;
     this.rightLeaf = null;
@@ -517,12 +520,6 @@ export class DualLinkManager implements SidecarViewController {
     void this.syncSummaryFile();
   }
 
-  private flushQueuedReconcile(): void {
-    if (this.reconcileTimer === null) return;
-    this.getTimerWindow().clearTimeout(this.reconcileTimer);
-    this.reconcileTimer = null;
-  }
-
   private renderExport(workbench: WorkbenchData): string {
     const format = this.data.settings.exportFormat;
     const sections = workbench.entries.map((entry) => {
@@ -553,16 +550,30 @@ export class DualLinkManager implements SidecarViewController {
       this.syncTimer = null;
     }
 
-    const path = await this.ensureSummaryPath(workbench, this.sourceFile);
-    const content = this.renderSummaryFile(workbench, this.sourceFile);
-    await this.writeMarkdownFile(path, content);
+    // Autosave, manual export and closing the view can overlap.
+    const source = this.sourceFile;
+    const sync = this.summaryQueue.then(() => this.writeSummary(workbench, source));
+    this.summaryQueue = sync.then(() => undefined, () => undefined);
+    return sync;
+  }
+
+  private async writeSummary(workbench: WorkbenchData, source: TFile): Promise<string> {
+    const content = this.renderSummaryFile(workbench, source);
+    const hash = await this.summaryHash(content);
+    const path = await this.writeSummaryFile(workbench, source, content);
+    workbench.summaryPath = path;
+    workbench.summaryHash = hash;
+    await this.saveNow();
 
     if (this.data.settings.addBidirectionalLinks) {
-      await this.ensureSourceBacklink(this.sourceFile, path);
+      await this.ensureSourceBacklink(source, path);
     }
-
-    await this.saveNow();
     return path;
+  }
+
+  private async summaryHash(content: string): Promise<string> {
+    const bytes = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
+    return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
   }
 
   private renderSummaryFile(workbench: WorkbenchData, sourceFile: TFile): string {
@@ -573,31 +584,39 @@ export class DualLinkManager implements SidecarViewController {
     return `${sourceLink}${body ? `${body}\n` : ""}`;
   }
 
-  private async ensureSummaryPath(workbench: WorkbenchData, sourceFile: TFile): Promise<string> {
-    if (workbench.summaryPath) return workbench.summaryPath;
+  private async writeSummaryFile(
+    workbench: WorkbenchData, source: TFile, content: string
+  ): Promise<string> {
+    const vault = this.app.vault;
+    const saved = workbench.summaryPath;
+    if (saved && saved !== source.path) {
+      const file = vault.getAbstractFileByPath(saved);
+      if (file instanceof TFile && file !== source) {
+        const before = await vault.read(file);
+        // An unchanged legacy export can be adopted without rewriting it.
+        if (before === content) return saved;
+        if (workbench.summaryHash && await this.summaryHash(before) === workbench.summaryHash) {
+          let updated = false;
+          await vault.process(file, current => {
+            updated = current === before && file.path === saved;
+            return updated ? content : current;
+          });
+          if (updated) return saved;
+        }
+      }
+    }
 
     const folder = this.normalizeFolder(this.data.settings.exportFolder);
-    if (folder) {
-      await this.ensureFolder(folder);
+    if (folder) await this.ensureFolder(folder);
+    const stem = (folder ? folder + "/" : "") + source.basename + " Notes";
+    const reserved = new Set(Object.values(this.data.workbenches)
+      .map(other => other === workbench ? undefined : other.summaryPath?.normalize().toLowerCase()));
+    for (let index = 1; ; index++) {
+      const path = stem + (index === 1 ? "" : ` ${index}`) + ".md";
+      if (reserved.has(path.normalize().toLowerCase()) || vault.getAbstractFileByPath(path)) continue;
+      await vault.create(path, content);
+      return path;
     }
-
-    const filename = `${sourceFile.basename} Notes.md`;
-    const path = folder ? `${folder}/${filename}` : filename;
-    workbench.summaryPath = path;
-    return path;
-  }
-
-  private async writeMarkdownFile(path: string, content: string): Promise<void> {
-    const existing = this.app.vault.getAbstractFileByPath(path);
-    if (existing instanceof TFile) {
-      await this.app.vault.modify(existing, content);
-      return;
-    }
-    if (existing) {
-      throw new Error(`Summary path is not a file: ${path}`);
-    }
-
-    await this.app.vault.create(path, content);
   }
 
   private renderQuoteMarkdown(quote: string, format: ExportFormat): string {
@@ -672,33 +691,6 @@ export class DualLinkManager implements SidecarViewController {
     });
   }
 
-  private async reconcileWorkbenchWithSource(): Promise<void> {
-    if (!this.sourceFile) return;
-
-    const workbench = this.getCurrentWorkbench();
-    if (!workbench) return;
-
-    const sourceContent = await this.app.vault.cachedRead(this.sourceFile);
-    const removedEntries = workbench.entries.filter((entry) => {
-      if (entry.kind !== "excerpt") return false;
-      return !this.sourceContainsExcerpt(sourceContent, entry);
-    });
-    if (removedEntries.length === 0) return;
-
-    const removedIds = new Set(removedEntries.map((entry) => entry.id));
-    workbench.entries = workbench.entries.filter((entry) => !removedIds.has(entry.id));
-
-    for (const entry of removedEntries) {
-      this.view?.removeEntry(entry.id);
-    }
-
-    this.queueSave();
-  }
-
-  private sourceContainsExcerpt(sourceContent: string, entry: ExcerptEntry): boolean {
-    return this.findSourceExcerptVariant(sourceContent, entry) !== null;
-  }
-
   private findSourceExcerptMatch(
     sourceContent: string,
     entry: ExcerptEntry
@@ -716,14 +708,6 @@ export class DualLinkManager implements SidecarViewController {
     entry.sourceFormat = match.format;
     entry.sourceStart = this.offsetToPosition(sourceContent, match.startOffset);
     return match;
-  }
-
-  private findSourceExcerptVariant(sourceContent: string, entry: ExcerptEntry): string | null {
-    const match = this.findSourceExcerptMatch(sourceContent, entry);
-    if (!match) {
-      return null;
-    }
-    return match.text;
   }
 
   private findSourceExcerptVariantForQuote(

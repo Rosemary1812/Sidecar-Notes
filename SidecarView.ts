@@ -45,6 +45,7 @@ export class SidecarView extends ItemView {
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf);
+    this.navigation = false;
   }
 
   getViewType(): string {

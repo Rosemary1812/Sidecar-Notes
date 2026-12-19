@@ -46,6 +46,7 @@ export interface ExcerptEntry {
 export interface WorkbenchData {
   entries: ExcerptEntry[];
   summaryPath?: string;
+  summaryHash?: string;
 }
 
 export interface SidecarPluginData {
@@ -55,7 +56,7 @@ export interface SidecarPluginData {
 
 export const DEFAULT_SETTINGS: SidecarSettings = {
   leftExcerptFormat: "highlight",
-  autoOpenSidecar: true,
+  autoOpenSidecar: false,
   autoSaveSummaryFile: true,
   addBidirectionalLinks: false,
   summaryFontSize: 14,

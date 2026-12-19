@@ -1,12 +1,15 @@
 {
   "name": "sidecar-notes",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "A sidecar note workflow with split view, synced quotes, and companion note files.",
   "main": "main.js",
   "scripts": {
     "build": "tsc -noEmit && node esbuild.config.mjs",
     "dev": "node esbuild.config.mjs --dev",
-    "lint": "eslint ."
+    "install:obsidian": "node scripts/install-obsidian.mjs",
+    "build:install": "npm run build && npm run install:obsidian",
+    "lint": "eslint .",
+    "test": "node --test scripts/test.mjs"
   },
   "keywords": [
     "obsidian",
