@@ -55,7 +55,7 @@ Sidecar Notes is built for a simple loop:
 - `Summary font size`
   Adjusts the preview text size in the right-side workbench.
 - `Auto-open sidecar`
-  Automatically opens the workbench when you open a Markdown note.
+  Off by default. When enabled, opens the workbench after you later open a Markdown note. Opening or restoring a vault does not trigger this.
 - `Auto-save summary file`
   Keeps the exported Markdown note updated while you edit excerpts and notes.
 - `Add bidirectional links`
@@ -115,6 +115,10 @@ Reload Obsidian and enable `Sidecar Notes`.
 npm install
 npm run build
 ```
+
+Run `npm test` for regression tests. To install locally, set `SIDECAR_OBSIDIAN_VAULTS` to existing vault roots separated by the platform path delimiter and run `npm run build:install`.
+
+Editing a source preserves the original excerpt and comment. If the export name is taken, shared by older notes, or the export was edited outside the workbench, Sidecar keeps the file and writes a numbered copy. Future syncs update the new copy.
 
 For watch mode:
 
